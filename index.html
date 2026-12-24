@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chess Arena — Stockfish 19</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#171b20;color:#f2f4f6;font-family:Tahoma,Arial,sans-serif;min-height:100dvh}main{max-width:1120px;margin:auto;padding:20px;display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:24px;align-items:start;direction:ltr}h1{font-size:23px;margin:0 0 8px}h2{font-size:17px;margin:0 0 12px}.side{direction:rtl;background:#242a32;padding:18px;border-radius:16px}.board{display:grid;grid-template-columns:repeat(8,1fr);aspect-ratio:1;touch-action:none;user-select:none;border-radius:5px;overflow:hidden;box-shadow:0 8px 32px #0005}.sq{position:relative;display:grid;place-items:center;cursor:pointer;min-width:0;min-height:0;touch-action:none}.light{background:var(--light)}.dark{background:var(--dark)}.last{box-shadow:inset 0 0 0 100px #e6d44a66}.selected{box-shadow:inset 0 0 0 4px #f4cb42}.check{background:#d84a46}.piece{width:90%;height:90%;pointer-events:none;filter:drop-shadow(0 1px 1px #0005)}.hint{position:absolute;width:25%;height:25%;border-radius:50%;background:#172b2860;pointer-events:none}.capture{width:90%;height:90%;background:transparent;border:5px solid #172b2860}.coord{position:absolute;font-size:clamp(8px,1.5vw,13px);font-weight:bold;pointer-events:none;opacity:.8}.rank{top:3px;left:4px}.file{bottom:2px;right:4px}.light .coord{color:var(--dark)}.dark .coord{color:var(--light)}.bar{display:flex;align-items:center;justify-content:space-between;margin:9px 0;color:#d9e0e5;font-size:14px;direction:rtl}.dot{width:10px;height:10px;background:#67d8a1;border-radius:50%;display:inline-block;margin-left:6px}button,select{font:inherit;border:0;border-radius:9px;padding:11px 14px;background:#39434f;color:white;cursor:pointer}button.primary{background:#79b74d;color:#102008;font-weight:bold}button:disabled{opacity:.5;cursor:default}.controls{display:grid;gap:10px;margin:16px 0}.muted{color:#adb8c3;font-size:13px;line-height:1.8}.history{max-height:270px;overflow:auto;direction:ltr;background:#1a2027;border-radius:8px;padding:8px;font-size:14px}.move{display:grid;grid-template-columns:35px 1fr 1fr;padding:5px 8px;gap:5px}.move:nth-child(even){background:#ffffff0b}.overlay{position:fixed;inset:0;background:#0009;display:grid;place-items:center;z-index:5}.dialog{background:#262e37;border-radius:16px;padding:20px;text-align:center}.dialog button{margin:4px}.ghost{position:fixed;pointer-events:none;z-index:10;transform:translate(-50%,-50%);width:10vw;height:10vw;max-width:90px;max-height:90px}.ghost img{width:100%;height:100%}[hidden]{display:none!important}input{accent-color:#79b74d}@media(max-width:760px){main{grid-template-columns:1fr;padding:8px;gap:12px}.side{padding:14px}.history{max-height:140px}h1{font-size:20px}.ghost{width:11vw;height:11vw}}:root{--light:#eeeed2;--dark:#769656}
+</style>
+</head>
+<body>
+<main>
+<section>
+<div class="bar"><span><span class="dot"></span>Stockfish 19</span><span id="engineState">در حال بارگیری موتور…</span></div>
+<div id="board" class="board" aria-label="صفحه شطرنج"></div>
+<div class="bar"><span id="turn">در حال آماده‌سازی</span><span id="depth"></span></div>
+</section>
+<aside class="side">
+<h1>Chess Arena</h1>
+<div class="muted">موتور Stockfish 19 Full · قدرت حداکثر</div>
+<div class="controls">
+<button id="retry" hidden>تلاش دوباره برای بارگیری موتور</button>
+<button class="primary" id="new">بازی جدید</button>
+<button id="color">رنگ مهره‌های من: سفید</button>
+<button id="flip">چرخاندن صفحه</button>
+<label>رنگ صفحه
+<select id="theme" style="width:100%;margin-top:7px"><option value="green">سبز</option><option value="blue">آبی</option><option value="wood">چوبی</option></select></label>
+<label><input id="pre" type="checkbox" checked> پره‌موو (حرکت از قبل)</label>
+<button id="full">تمام‌صفحه</button>
+</div>
+<h2>تاریخچه حرکات</h2>
+<div id="history" class="history"></div>
+<p class="muted">زمان فکر موتور: ۵ ثانیه برای هر حرکت. برای بار اول حدود ۹۹ مگابایت دانلود می‌شود. هیچ موتور شطرنجی تضمین نمی‌کند که هرگز نبازد.</p>
+<p class="muted"><a style="color:#a7d888" href="https://github.com/nmrugg/stockfish.js">Stockfish.js — GPL-3.0</a> · <a style="color:#a7d888" href="https://github.com/jhlywa/chess.js">chess.js</a></p>
+</aside>
+</main>
+<div id="promotion" class="overlay" hidden><div class="dialog"><h2>ارتقای پیاده</h2><div id="choices"></div><button id="cancel">لغو</button></div></div>
+<script type="module">
+const $=id=>document.getElementById(id);
+const CDN='https://cdn.jsdelivr.net/npm/';
+const base=CDN+'stockfish@19.0.2/bin/stockfish-19-single';
+let Chess,game,worker,ready=false,thinking=false, human='w', flipped=false, selected=null, queued=null, last=null, promotion=null, drag=null, ghost=null, suppress=false, blobURL=null, watchdog=null;
+const names={p:'پیاده',n:'اسب',b:'فیل',r:'رخ',q:'وزیر',k:'شاه'};
+const symbols={wk:'♔',wq:'♕',wr:'♖',wb:'♗',wn:'♘',wp:'♙',bk:'♚',bq:'♛',br:'♜',bb:'♝',bn:'♞',bp:'♟'};
+const pieceURL=(c,t)=>'https://lichess1.org/assets/piece/cburnett/'+c+t.toUpperCase()+'.svg';
+const other=c=>c==='w'?'b':'w';
+function pieceNode(p){
+ const img=document.createElement('img');img.className='piece';img.alt=names[p.type];img.draggable=false;img.src=pieceURL(p.color,p.type);
+ img.onerror=()=>{img.replaceWith(document.createTextNode(symbols[p.color+p.type]))};return img;
+}
+function status(s){$('engineState').textContent=s}
+function render(){
+ if(!game)return;
+ const b=$('board');b.replaceChildren();
+ const files=flipped?'hgfedcba':'abcdefgh', ranks=flipped?'12345678':'87654321';
+ const moves=selected&&game.turn()===human?game.moves({square:selected,verbose:true}):[];
+ for(let r=0;r<8;r++)for(let f=0;f<8;f++){
+  const sq=files[f]+ranks[r],p=game.get(sq),el=document.createElement('div');
+  el.className='sq '+(((r+f)%2===0)?'light':'dark');el.dataset.sq=sq;
+  if(last&&(last.from===sq||last.to===sq))el.classList.add('last');
+  if(selected===sq||queued&&(queued.from===sq||queued.to===sq))el.classList.add('selected');
+  if(p?.type==='k'&&p.color===game.turn()&&game.isCheck())el.classList.add('check');
+  if(p)el.append(pieceNode(p));
+  if(moves.some(m=>m.to===sq)){let h=document.createElement('span');h.className='hint'+(p?' capture':'');el.append(h)}
+  if(f===0){let s=document.createElement('span');s.className='coord rank';s.textContent=ranks[r];el.append(s)}
+  if(r===7){let s=document.createElement('span');s.className='coord file';s.textContent=files[f];el.append(s)}
+  b.append(el);
+ }
+ let text=game.isCheckmate()?(game.turn()===human?'مات شدی!':'مات! تو بردی!'):game.isDraw()?'مساوی':thinking?'ربات در حال فکر کردن…':game.turn()===human?'نوبت تو':'نوبت ربات';
+ if(game.isCheck()&&!game.isGameOver())text+=' · کیش';
+ $('turn').textContent=text;
+ $('color').textContent='رنگ مهره‌های من: '+(human==='w'?'سفید':'سیاه');
+ const hist=game.history();$('history').replaceChildren();
+ for(let i=0;i<hist.length;i+=2){let row=document.createElement('div');row.className='move';for(const v of [Math.floor(i/2)+1,hist[i]||'',hist[i+1]||'']){let s=document.createElement('span');s.textContent=v;row.append(s)}$('history').append(row)}
+ $('history').scrollTop=$('history').scrollHeight;
+}
+function startSearch(){
+ if(!game||!ready||thinking||game.isGameOver()||game.turn()===human)return;
+ thinking=true;selected=null;render();$('depth').textContent='';status('در حال محاسبه');
+ worker.postMessage('position startpos'+(game.history().length?' moves '+game.history({verbose:true}).map(m=>m.from+m.to+(m.promotion||'')).join(' '):''));
+ worker.postMessage('go movetime 5000');
+ watchdog=setTimeout(()=>{if(thinking){worker.postMessage('stop');status('پایان جست‌وجو…')}},9000);
+}
+function play(from,to,promo='q'){
+ if(!game||game.isGameOver()||thinking||game.turn()!==human||!ready)return;
+ let m;try{m=game.move({from,to,promotion:promo})}catch(e){return}
+ if(!m)return;
+ last=m;selected=null;queued=null;render();startSearch();
+}
+function choose(from,to){
+ const p=game.get(from);
+ if(!game.moves({square:from,verbose:true}).some(m=>m.to===to))return;
+ if(p?.type==='p'&&(to[1]==='8'||to[1]==='1')){
+  promotion={from,to};$('choices').replaceChildren();
+  for(const t of ['q','r','b','n']){
+   let btn=document.createElement('button');btn.textContent=symbols[human+t];btn.onclick=()=>{let m=promotion;promotion=null;$('promotion').hidden=true;if(m)play(m.from,m.to,t)};$('choices').append(btn);
+  }$('promotion').hidden=false;
+ }else play(from,to);
+}
+function clickSq(sq){
+ if(!game||!ready||game.isGameOver()||!sq||!$('promotion').hidden)return;
+ const p=game.get(sq);
+ if(thinking){
+  if(!$('pre').checked)return;
+  if(p?.color===human){selected=sq;queued=null}
+  else if(selected){queued={from:selected,to:sq};selected=null}
+  render();return;
+ }
+ if(game.turn()!==human)return;
+ if(p?.color===human){selected=selected===sq?null:sq;render();return}
+ if(selected&&game.moves({square:selected,verbose:true}).some(m=>m.to===sq))choose(selected,sq);
+ else{selected=null;render()}
+}
+function cleanup(){if(ghost){ghost.remove();ghost=null}if(drag){try{$('board').releasePointerCapture(drag.id)}catch(e){}drag=null}}
+$('board').addEventListener('pointerdown',e=>{
+ if(e.button!==0||!game||!ready||game.isGameOver())return;
+ const sq=e.target.closest('.sq')?.dataset.sq;if(!sq)return;
+ const p=game.get(sq);drag={id:e.pointerId,sq,x:e.clientX,y:e.clientY,moving:false,own:p?.color===human};
+ $('board').setPointerCapture(e.pointerId);
+});
+$('board').addEventListener('pointermove',e=>{
+ if(!drag||drag.id!==e.pointerId||!drag.own)return;
+ if(!drag.moving&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>7){
+  if(thinking&&!$('pre').checked)return;
+  drag.moving=true;selected=drag.sq;queued=null;render();
+  ghost=document.createElement('div');ghost.className='ghost';ghost.append(pieceNode(game.get(drag.sq)));document.body.append(ghost);
+ }
+ if(ghost){ghost.style.left=e.clientX+'px';ghost.style.top=e.clientY+'px'}
+});
+$('board').addEventListener('pointerup',e=>{
+ if(!drag||drag.id!==e.pointerId)return;
+ const d=drag, target=document.elementFromPoint(e.clientX,e.clientY)?.closest('.sq')?.dataset.sq;cleanup();
+ if(d.moving){if(target&&target!==d.sq)clickSq(target);else{selected=null;render()}}
+ else if(target)clickSq(target);
+});
+$('board').addEventListener('pointercancel',cleanup);
+$('cancel').onclick=()=>{promotion=null;$('promotion').hidden=true};
+function reset(){
+ if(!Chess)return;
+ if(thinking&&worker){worker.terminate();worker=null;ready=false;thinking=false;clearTimeout(watchdog);initEngine()}
+ game=new Chess();selected=null;queued=null;last=null;promotion=null;$('promotion').hidden=true;flipped=human==='b';$('depth').textContent='';render();if(ready)startSearch();
+}
+$('new').onclick=reset;
+$('color').onclick=()=>{human=other(human);reset()};
+$('flip').onclick=()=>{flipped=!flipped;render()};
+$('theme').onchange=()=>{
+ const c={green:['#eeeed2','#769656'],blue:['#dee3e6','#527da3'],wood:['#f0d9b5','#b58863']}[$('theme').value];
+ document.documentElement.style.setProperty('--light',c[0]);document.documentElement.style.setProperty('--dark',c[1]);
+};
+$('pre').onchange=()=>{queued=null;selected=null;render()};
+$('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch(e){status('تمام‌صفحه در این مرورگر در دسترس نیست')}};
+function engineError(msg){ready=false;thinking=false;clearTimeout(watchdog);if(worker){worker.terminate();worker=null} $('retry').hidden=false;status(msg);render()}
+$('retry').onclick=()=>{if(worker)worker.terminate();ready=false;thinking=false;clearTimeout(watchdog);initEngine()};
+async function initEngine(){
+ $('retry').hidden=true;status('در حال بارگیری موتور کامل…');
+ try{
+  // A blob worker avoids the browser's same-origin restriction on Worker URLs.
+  const response=await fetch(base+'.js');if(!response.ok)throw Error('engine download');
+  const js=await response.text();
+  if(blobURL)URL.revokeObjectURL(blobURL);
+  blobURL=URL.createObjectURL(new Blob([js],{type:'text/javascript'}));
+  worker=new Worker(blobURL+'#'+encodeURIComponent(base+'.wasm')+',worker');
+  const current=worker;
+  worker.onerror=()=>{if(worker===current)engineError('خطای موتور؛ صفحه را تازه‌سازی کن')};
+  worker.onmessage=e=>{
+   if(worker!==current)return;
+   for(const line of String(e.data).split('\n')){
+    if(line==='uciok'){
+     worker.postMessage('setoption name Hash value 256');
+     worker.postMessage('setoption name Skill Level value 20');
+     worker.postMessage('setoption name UCI_LimitStrength value false');
+     worker.postMessage('isready');
+    }else if(line==='readyok'){ready=true;status('آماده');render();startSearch()}
+    else if(thinking&&line.startsWith('info ')){
+     const d=line.match(/\bdepth (\d+)/),mate=line.match(/\bscore mate (-?\d+)/);
+     if(d)$('depth').textContent='عمق: '+d[1]+(mate?' · مات در '+mate[1]:'');
+    }else if(thinking&&line.startsWith('bestmove ')){
+     clearTimeout(watchdog);thinking=false;
+     const u=line.split(/\s+/)[1];let m=null;
+     if(u&&/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(u)){
+      try{m=game.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]||'q'})}catch(err){}
+     }
+     if(!m){engineError('حرکت نامعتبر؛ بازی را تازه‌سازی کن');return}
+     last=m;status('آماده');const q=queued;queued=null;selected=null;render();
+     if(q&&!game.isGameOver()&&game.turn()===human&&game.moves({square:q.from,verbose:true}).some(m=>m.to===q.to))choose(q.from,q.to);
+    }
+   }
+  };
+  worker.postMessage('uci');
+ }catch(e){engineError('خطای دانلود موتور؛ اینترنت را بررسی کن')}
+}
+try{
+ ({Chess}=await import(CDN+'chess.js@1.4.0/+esm'));
+ reset();initEngine();
+}catch(e){status('خطای بارگیری کتابخانه شطرنج؛ صفحه را تازه‌سازی کن')}
+</script>
+</body></html>
